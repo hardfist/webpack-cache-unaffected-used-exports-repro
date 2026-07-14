@@ -1,0 +1,17 @@
+{
+  "name": "webpack-cache-unaffected-used-exports-repro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reproduction for stale output when webpack cacheUnaffected and usedExports are combined",
+  "scripts": {
+    "postinstall": "node scripts/patch-webpack.js",
+    "reproduce": "node scripts/reproduce.js",
+    "test": "node scripts/reproduce.js"
+  },
+  "devDependencies": {
+    "webpack": "5.108.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
