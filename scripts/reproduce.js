@@ -47,14 +47,16 @@ const runCompiler = (compiler) =>
     });
   });
 
-const inspectBuild = (stats) => {
+const inspectBuild = (stats, entryFile, leafFile) => {
   const compilation = stats.compilation;
-  const entryModule = [...compilation.modules].find((module) =>
-    module.identifier().endsWith("/src/index.js")
+  const entryModule = [...compilation.modules].find(
+    (module) => module.resource === entryFile
   );
-  const leafModule = [...compilation.modules].find((module) =>
-    module.identifier().endsWith("/src/leaf.js")
+  const leafModule = [...compilation.modules].find(
+    (module) => module.resource === leafFile
   );
+  assert.ok(entryModule, "entry module was not found");
+  assert.ok(leafModule, "leaf module was not found");
   const runtime = [...compilation.chunkGraph.getModuleRuntimes(leafModule)][0];
 
   return {
@@ -108,14 +110,22 @@ const runScenario = async (name, cacheUnaffected) => {
 
   try {
     const firstStats = await runCompiler(compiler);
-    const { entrySource: firstSource, ...firstResult } = inspectBuild(firstStats);
+    const { entrySource: firstSource, ...firstResult } = inspectBuild(
+      firstStats,
+      entryFile,
+      leafFile
+    );
     assert.equal(firstSource, firstEntry);
 
     fs.writeFileSync(entryFile, secondEntry);
     compiler.inputFileSystem.purge(entryFile);
 
     const secondStats = await runCompiler(compiler);
-    const { entrySource: secondSource, ...secondResult } = inspectBuild(secondStats);
+    const { entrySource: secondSource, ...secondResult } = inspectBuild(
+      secondStats,
+      entryFile,
+      leafFile
+    );
     assert.equal(secondSource, secondEntry);
     return [firstResult, secondResult];
   } finally {
