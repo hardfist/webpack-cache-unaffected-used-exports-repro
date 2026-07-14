@@ -21,7 +21,7 @@ npm install
 npm test
 ```
 
-The test runs two watch compilations:
+The test runs two compilations through the same long-lived `Compiler` instance:
 
 1. A control with `usedExports: true` and `cacheUnaffected: false`.
 2. The same configuration with `cacheUnaffected: true`.
@@ -49,23 +49,22 @@ Expected output from the second compilation:
 Observed from the patched build with `cacheUnaffected: true`:
 
 ```text
-{ value: "foo" }
+{}
 ```
 
-The test also inspects the leaf module after each compilation. The important
-second-compilation state is:
+The test also inspects the leaf module after each compilation. The stable,
+externally relevant second-compilation state is:
 
-| Configuration | Used exports | Module hash | Code generated | Runtime value |
+| Configuration | Leaf rebuilt | Module hash | Code generated | Runtime value |
 | --- | --- | --- | --- | --- |
-| `cacheUnaffected: false` | `bar` | changed | yes | `bar` |
-| `cacheUnaffected: true` | `foo` | unchanged | no | `foo` |
+| `cacheUnaffected: false` | no | changed | yes | `bar` |
+| `cacheUnaffected: true` | no | unchanged | no | `undefined` |
 
 With `cacheUnaffected` enabled, the unchanged leaf retains module-local cached
-dependency analysis from the first compilation. The global used-export analysis
-therefore leaves `foo` marked as used, its old module hash is reused, and code
-generation returns first-compilation results. Although the updated entry source
-asks for `bar`, the second emitted bundle still contains a `.foo` access and
-marks `bar` as an unused export, producing the stale value `foo`.
+results from the first compilation. Its old module hash is reused and code
+generation returns first-compilation output. Although the updated entry source
+asks for `bar`, the emitted leaf still exports only `foo`. Reading `bar` therefore
+produces `undefined`; `JSON.stringify` omits the property and prints `{}`.
 
 The upstream guard prevents this stale-cache combination from silently emitting
 incorrect bundles.

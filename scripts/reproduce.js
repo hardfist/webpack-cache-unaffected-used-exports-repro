@@ -15,6 +15,7 @@ console.log(JSON.stringify({ value: foo }));
 
 const secondEntry = `import { bar } from "./leaf.js";
 console.log(JSON.stringify({ value: bar }));
+// This comment also makes the second input a different size.
 `;
 
 const leaf = `export const foo = "foo";
@@ -28,35 +29,46 @@ const executeBundle = (filename) => {
   return JSON.parse(stdout);
 };
 
-const closeWatching = (watching) =>
+const closeCompiler = (compiler) =>
   new Promise((resolve, reject) => {
-    watching.close((error) => (error ? reject(error) : resolve()));
+    compiler.close((error) => (error ? reject(error) : resolve()));
+  });
+
+const runCompiler = (compiler) =>
+  new Promise((resolve, reject) => {
+    compiler.run((error, stats) => {
+      if (error) {
+        reject(error);
+      } else if (stats.hasErrors()) {
+        reject(new Error(stats.toString({ all: false, errors: true })));
+      } else {
+        resolve(stats);
+      }
+    });
   });
 
 const inspectBuild = (stats) => {
   const compilation = stats.compilation;
+  const entryModule = [...compilation.modules].find((module) =>
+    module.identifier().endsWith("/src/index.js")
+  );
   const leafModule = [...compilation.modules].find((module) =>
     module.identifier().endsWith("/src/leaf.js")
   );
   const runtime = [...compilation.chunkGraph.getModuleRuntimes(leafModule)][0];
-  const usedExports = compilation.moduleGraph
-    .getExportsInfo(leafModule)
-    .getUsedExports(runtime);
 
   return {
+    entrySource: entryModule.originalSource().source().toString(),
+    built: compilation.builtModules.has(leafModule),
     codeGenerated: compilation.codeGeneratedModules.has(leafModule),
     hash: compilation.chunkGraph.getModuleHash(leafModule, runtime),
-    usedExports:
-      usedExports === true || usedExports === null
-        ? usedExports
-        : [...usedExports].sort(),
     value: executeBundle(
       path.join(compilation.outputOptions.path, compilation.outputOptions.filename)
     ).value
   };
 };
 
-const runScenario = (name, cacheUnaffected) => {
+const runScenario = async (name, cacheUnaffected) => {
   const context = path.join(temporaryRoot, name);
   const sourceDirectory = path.join(context, "src");
   const outputDirectory = path.join(context, "dist");
@@ -65,7 +77,11 @@ const runScenario = (name, cacheUnaffected) => {
   fs.rmSync(context, { force: true, recursive: true });
   fs.mkdirSync(sourceDirectory, { recursive: true });
   fs.writeFileSync(entryFile, firstEntry);
-  fs.writeFileSync(path.join(sourceDirectory, "leaf.js"), leaf);
+  const leafFile = path.join(sourceDirectory, "leaf.js");
+  fs.writeFileSync(leafFile, leaf);
+  const stableTime = new Date(Date.now() - 10000);
+  fs.utimesSync(entryFile, stableTime, stableTime);
+  fs.utimesSync(leafFile, stableTime, stableTime);
 
   const compiler = webpack({
     mode: "development",
@@ -90,45 +106,21 @@ const runScenario = (name, cacheUnaffected) => {
     }
   });
 
-  return new Promise((resolve, reject) => {
-    const results = [];
-    let watching;
-    const timeout = setTimeout(() => {
-      if (watching) watching.close(() => {});
-      reject(new Error(`${name} timed out waiting for the second compilation`));
-    }, 30000);
+  try {
+    const firstStats = await runCompiler(compiler);
+    const { entrySource: firstSource, ...firstResult } = inspectBuild(firstStats);
+    assert.equal(firstSource, firstEntry);
 
-    const finish = async (error, value) => {
-      clearTimeout(timeout);
-      try {
-        if (watching) await closeWatching(watching);
-      } catch (closeError) {
-        reject(closeError);
-        return;
-      }
-      if (error) reject(error);
-      else resolve(value);
-    };
+    fs.writeFileSync(entryFile, secondEntry);
+    compiler.inputFileSystem.purge(entryFile);
 
-    watching = compiler.watch({ aggregateTimeout: 0 }, (error, stats) => {
-      if (error) {
-        finish(error);
-        return;
-      }
-      if (stats.hasErrors()) {
-        finish(new Error(stats.toString({ all: false, errors: true })));
-        return;
-      }
-
-      results.push(inspectBuild(stats));
-      if (results.length === 1) {
-        // The watch callback runs before webpack installs the next watcher.
-        setTimeout(() => fs.writeFileSync(entryFile, secondEntry), 100);
-      } else if (results.length === 2) {
-        finish(null, results);
-      }
-    });
-  });
+    const secondStats = await runCompiler(compiler);
+    const { entrySource: secondSource, ...secondResult } = inspectBuild(secondStats);
+    assert.equal(secondSource, secondEntry);
+    return [firstResult, secondResult];
+  } finally {
+    await closeCompiler(compiler);
+  }
 };
 
 const main = async () => {
@@ -139,12 +131,18 @@ const main = async () => {
     control.map(({ value }) => value),
     ["foo", "bar"]
   );
+  assert.notEqual(control[0].hash, control[1].hash);
+  assert.equal(control[1].built, false);
+  assert.equal(control[1].codeGenerated, true);
 
   const broken = await runScenario("cache-unaffected", true);
   assert.deepEqual(
     broken.map(({ value }) => value),
-    ["foo", "foo"]
+    ["foo", undefined]
   );
+  assert.equal(broken[0].hash, broken[1].hash);
+  assert.equal(broken[1].built, false);
+  assert.equal(broken[1].codeGenerated, false);
 
   console.log("control (cacheUnaffected=false):", control);
   console.log("broken  (cacheUnaffected=true): ", broken);
