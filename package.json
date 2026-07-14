@@ -9,9 +9,10 @@
     "test": "node scripts/reproduce.js"
   },
   "devDependencies": {
+    "@rspack/core": "2.1.3",
     "webpack": "5.108.4"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   }
 }

@@ -14,17 +14,27 @@ if (compilation.moduleMemCaches) {
 }
 ```
 
+Rspack 2.1.3 is included as a comparison using its full incremental mode with
+`optimization.usedExports: true`.
+
 ## Run
 
 ```sh
-npm install
+npm ci
 npm test
 ```
 
-The test runs two compilations through the same long-lived `Compiler` instance:
+The fixture code lives in `src/`. The script copies `src/index.js` and
+`src/leaf.js` into a temporary directory, compiles them, then replaces the entry
+with `src/index.updated.js` and compiles again through the same long-lived
+`Compiler` instance. The second run receives the same `modifiedFiles` entry that
+a watcher would report.
+
+It runs the same two compilations in three configurations:
 
 1. A control with `usedExports: true` and `cacheUnaffected: false`.
-2. The same configuration with `cacheUnaffected: true`.
+2. Patched webpack with `usedExports: true` and `cacheUnaffected: true`.
+3. Rspack with `usedExports: true` and `incremental: true`.
 
 Each starts with an entry importing `foo`:
 
@@ -52,19 +62,19 @@ Observed from the patched build with `cacheUnaffected: true`:
 {}
 ```
 
-The test also inspects the leaf module after each compilation. The stable,
-externally relevant second-compilation state is:
+The second-compilation results are:
 
-| Configuration | Leaf rebuilt | Module hash | Code generated | Runtime value |
-| --- | --- | --- | --- | --- |
-| `cacheUnaffected: false` | no | changed | yes | `bar` |
-| `cacheUnaffected: true` | no | unchanged | no | `undefined` |
+| Configuration | Runtime value |
+| --- | --- |
+| webpack `cacheUnaffected: false` | `bar` |
+| patched webpack `cacheUnaffected: true` | `undefined` |
+| Rspack `incremental: true` | `bar` |
 
 With `cacheUnaffected` enabled, the unchanged leaf retains module-local cached
-results from the first compilation. Its old module hash is reused and code
-generation returns first-compilation output. Although the updated entry source
-asks for `bar`, the emitted leaf still exports only `foo`. Reading `bar` therefore
-produces `undefined`; `JSON.stringify` omits the property and prints `{}`.
+results from the first compilation. Although the updated entry asks for `bar`,
+the emitted leaf still exports only `foo`. Reading `bar` therefore produces
+`undefined`; `JSON.stringify` omits the property and prints `{}`.
 
-The upstream guard prevents this stale-cache combination from silently emitting
-incorrect bundles.
+The upstream webpack guard prevents this stale-cache combination from silently
+emitting incorrect bundles. Rspack's incremental implementation returns `bar`
+for the same source transition and export-usage optimization.
